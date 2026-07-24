@@ -1,0 +1,17 @@
+{
+  "name": "robo-rumble",
+  "private": true,
+  "scripts": {
+    "predev": "pnpm --filter @robo-rumble/shared build && pnpm --filter @robo-rumble/game-engine build",
+    "dev": "pnpm --parallel --filter @robo-rumble/server --filter @robo-rumble/web dev",
+    "dev:web": "pnpm --filter @robo-rumble/web dev",
+    "dev:server": "pnpm --filter @robo-rumble/server dev",
+    "build": "pnpm --filter @robo-rumble/shared build && pnpm --filter @robo-rumble/game-engine build && pnpm --filter @robo-rumble/server build && pnpm --filter @robo-rumble/web build",
+    "test": "pnpm --filter @robo-rumble/game-engine test",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "packageManager": "pnpm@9.15.0"
+}
