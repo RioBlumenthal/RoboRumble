@@ -7,6 +7,8 @@
     "dev:web": "pnpm --filter @robo-rumble/web dev",
     "dev:server": "pnpm --filter @robo-rumble/server dev",
     "build": "pnpm --filter @robo-rumble/shared build && pnpm --filter @robo-rumble/game-engine build && pnpm --filter @robo-rumble/server build && pnpm --filter @robo-rumble/web build",
+    "build:server": "pnpm --filter @robo-rumble/shared build && pnpm --filter @robo-rumble/game-engine build && pnpm --filter @robo-rumble/server build",
+    "start": "pnpm --filter @robo-rumble/server start",
     "test": "pnpm --filter @robo-rumble/game-engine test",
     "typecheck": "pnpm -r typecheck"
   },

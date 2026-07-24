@@ -1,0 +1,8 @@
+# Game server only (shared monorepo — do not set Root Directory on this service)
+[build]
+buildCommand = "pnpm run build:server"
+
+[deploy]
+startCommand = "pnpm start"
+healthcheckPath = "/health"
+restartPolicyType = "ON_FAILURE"
