@@ -1,6 +1,11 @@
 "use client";
 
-import type { PhaseEvent, PublicGameState, PublicPlayer } from "@robo-rumble/shared";
+import {
+  OPTION_CARD_META,
+  type PhaseEvent,
+  type PublicGameState,
+  type PublicPlayer,
+} from "@robo-rumble/shared";
 
 const COLORS = ["#2ec4b6", "#e85d04", "#ffd166", "#9b5de5"];
 
@@ -16,7 +21,19 @@ function describeEvent(e: PhaseEvent, players: PublicPlayer[]): string {
     case "rotate":
       return `${name(e.playerId)} faces ${e.facing}`;
     case "laser":
-      return `${name(e.targetId)} takes ${e.damageTaken} laser`;
+      return e.damageTaken > 0
+        ? `${name(e.targetId)} takes ${e.damageTaken} laser`
+        : `${name(e.targetId)} hit by laser (absorbed)`;
+    case "laserPush":
+      return `${name(e.sourceId)} force-pushes ${name(e.targetId)}`;
+    case "laserPull":
+      return `${name(e.sourceId)} tractor-pulls ${name(e.targetId)}`;
+    case "armorAbsorb":
+      return `${name(e.playerId)} armor absorbs ${e.prevented} (${e.chargesLeft} left)`;
+    case "optionGained":
+      return `${name(e.playerId)} gains ${OPTION_CARD_META[e.option.id].name}`;
+    case "optionDiscarded":
+      return `${name(e.playerId)} discards ${OPTION_CARD_META[e.option.id].name}`;
     case "repair":
       return `${name(e.playerId)} repairs → ${e.damageAfter} dmg`;
     case "death":
@@ -82,6 +99,18 @@ export function Hud({ state, meId, events }: HudProps) {
               {state.phase === "chooseFacing" &&
                 (p.facingChosen ? " · ready" : " · facing")}
             </span>
+            {p.optionCards.length > 0 && (
+              <span className="player-options">
+                {p.optionCards
+                  .map((c) => {
+                    const n = OPTION_CARD_META[c.id].name;
+                    return c.id === "armorCoating" && c.charges != null
+                      ? `${n} (${c.charges})`
+                      : n;
+                  })
+                  .join(" · ")}
+              </span>
+            )}
           </li>
         ))}
       </ul>

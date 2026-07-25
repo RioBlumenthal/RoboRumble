@@ -3,13 +3,15 @@ import type {
   Card,
   Direction,
   GamePhase,
-  OptionCardId,
+  OptionCard,
+  PendingLaserChoice,
   PhaseEvent,
   Position,
   ResolveStep,
 } from "@robo-rumble/shared";
 import { cellKey, cornerSpawns, generateRandomBoard, wallKey } from "./board.js";
 import { createDeck, createRng, drawCard, type Rng } from "./cards.js";
+import { drawOption, optionDeckForSeed } from "./options.js";
 
 /** Registers a player may fill this round; remaining keep last program. */
 export function unlockedRegisterCount(damage: number): number {
@@ -24,7 +26,7 @@ export interface EnginePlayer {
   facing: Direction | null;
   damage: number;
   alive: boolean;
-  optionCards: OptionCardId[];
+  optionCards: OptionCard[];
   hand: Card[];
   /** Length 4 once submitted */
   program: (Card | null)[];
@@ -32,6 +34,16 @@ export interface EnginePlayer {
   facingChosen: boolean;
   connected: boolean;
   token: string;
+}
+
+/** Planned laser shot (LOS computed at start of laser step). */
+export interface LaserShot {
+  sourceId: string;
+  targetId: string;
+  beams: number;
+  seat: number;
+  canPush: boolean;
+  canPull: boolean;
 }
 
 export interface GameState {
@@ -49,9 +61,15 @@ export interface GameState {
   winnerId: string | null;
   deck: Card[];
   discard: Card[];
+  optionDeck: OptionCard[];
+  optionDiscard: OptionCard[];
   seed: number;
   /** Cards for this register keyed by player id */
   resolvedRegister: Record<string, Card | null>;
+  /** Remaining laser shots for this register (null = not started). */
+  laserQueue: LaserShot[] | null;
+  /** Waiting for Force/Tractor Beam decision. */
+  pendingLaserChoice: PendingLaserChoice | null;
 }
 
 export function buildSets(board: BoardConfig): {
@@ -86,7 +104,7 @@ export function createLobbyState(opts: {
     facing: null,
     damage: 0,
     alive: true,
-    optionCards: ["stub"],
+    optionCards: [],
     hand: [],
     program: [null, null, null, null],
     programSubmitted: false,
@@ -110,8 +128,12 @@ export function createLobbyState(opts: {
     winnerId: null,
     deck: [],
     discard: [],
+    optionDeck: [],
+    optionDiscard: [],
     seed,
     resolvedRegister: {},
+    laserQueue: null,
+    pendingLaserChoice: null,
   };
 }
 
@@ -137,7 +159,7 @@ export function addPlayer(
     facing: null,
     damage: 0,
     alive: true,
-    optionCards: ["stub"],
+    optionCards: [],
     hand: [],
     program: [null, null, null, null],
     programSubmitted: false,
@@ -163,18 +185,28 @@ export function startGame(state: GameState): GameState {
   if (state.players.length < 2) throw new Error("Need at least 2 players");
 
   const spawns = cornerSpawns(state.board.size);
-  const players = state.players.map((p, i) => ({
-    ...p,
-    position: spawns[i]!,
-    facing: null,
-    facingChosen: false,
-    damage: 0,
-    alive: true,
-    optionCards: ["stub"] as OptionCardId[],
-    hand: [],
-    program: [null, null, null, null] as (Card | null)[],
-    programSubmitted: false,
-  }));
+  const rng = createRng(state.seed ^ 0x51a77);
+  let optionDeck = optionDeckForSeed(state.seed);
+  let optionDiscard: OptionCard[] = [];
+
+  const players = state.players.map((p, i) => {
+    const drawn = drawOption(optionDeck, optionDiscard, rng);
+    optionDeck = drawn.deck;
+    optionDiscard = drawn.discard;
+    const optionCards = drawn.card ? [drawn.card] : [];
+    return {
+      ...p,
+      position: spawns[i]!,
+      facing: null,
+      facingChosen: false,
+      damage: 0,
+      alive: true,
+      optionCards,
+      hand: [],
+      program: [null, null, null, null] as (Card | null)[],
+      programSubmitted: false,
+    };
+  });
 
   return {
     ...state,
@@ -186,7 +218,47 @@ export function startGame(state: GameState): GameState {
     winnerId: null,
     deck: [],
     discard: [],
+    optionDeck,
+    optionDiscard,
     resolvedRegister: {},
+    laserQueue: null,
+    pendingLaserChoice: null,
+  };
+}
+
+/** Award one option to each alive player standing on a repair station. */
+export function awardRepairOptions(state: GameState): {
+  state: GameState;
+  events: PhaseEvent[];
+} {
+  const events: PhaseEvent[] = [];
+  const stations = new Set(state.board.repairStations.map(cellKey));
+  const rng = createRng(state.seed + state.round * 7919 + 42);
+  let optionDeck = [...state.optionDeck];
+  let optionDiscard = [...state.optionDiscard];
+  let players = state.players;
+
+  for (const p of state.players) {
+    if (!p.alive || !p.position) continue;
+    if (!stations.has(cellKey(p.position))) continue;
+
+    const drawn = drawOption(optionDeck, optionDiscard, rng);
+    optionDeck = drawn.deck;
+    optionDiscard = drawn.discard;
+    if (!drawn.card) continue;
+
+    const option = drawn.card;
+    events.push({ type: "optionGained", playerId: p.id, option });
+    players = players.map((pl) =>
+      pl.id === p.id
+        ? { ...pl, optionCards: [...pl.optionCards, option] }
+        : pl,
+    );
+  }
+
+  return {
+    state: { ...state, players, optionDeck, optionDiscard },
+    events,
   };
 }
 
@@ -261,6 +333,8 @@ export function beginRound(state: GameState): GameState {
     discard,
     players,
     resolvedRegister: {},
+    laserQueue: null,
+    pendingLaserChoice: null,
   });
 }
 
@@ -363,6 +437,8 @@ export function checkWinner(state: GameState): GameState {
       phase: "gameOver",
       resolveStep: null,
       winnerId: alive[0]?.id ?? null,
+      laserQueue: null,
+      pendingLaserChoice: null,
     };
   }
   return state;

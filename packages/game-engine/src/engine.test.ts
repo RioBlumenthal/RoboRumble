@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  advanceLasers,
+  answerLaserChoice,
+  applyDamage,
+  awardRepairOptions,
   buildSets,
   cellKey,
   createDeck,
   createLobbyState,
+  createOptionCard,
   createRng,
   defaultBoard,
+  effectivePriority,
   hasWallBetween,
   moveRobot,
   resolveLasers,
@@ -332,5 +338,250 @@ describe("default board", () => {
 
   it("cellKey roundtrips", () => {
     expect(cellKey({ x: 3, y: 7 })).toBe("3,7");
+  });
+});
+
+describe("option cards", () => {
+  it("deals one option card to each player at game start", () => {
+    const state = twoPlayerGame();
+    for (const p of state.players) {
+      expect(p.optionCards.length).toBe(1);
+    }
+    expect(state.optionDeck.length).toBeGreaterThan(0);
+  });
+
+  it("Faster Processor increases effective priority by 200", () => {
+    let state = twoPlayerGame();
+    state = {
+      ...state,
+      players: state.players.map((p) =>
+        p.id === "p1"
+          ? {
+              ...p,
+              optionCards: [createOptionCard("fasterProcessor")],
+            }
+          : p,
+      ),
+    };
+    const p1 = state.players.find((p) => p.id === "p1")!;
+    expect(effectivePriority(500, p1)).toBe(700);
+  });
+
+  it("Jet Boots lets Move 2 pass over a hole but not land in one", () => {
+    let state = twoPlayerGame();
+    // hole at (1,2); p1 at (0,2) facing E with jet boots, move 2 → should land on (2,2)
+    state = {
+      ...state,
+      holeSet: new Set([cellKey({ x: 1, y: 2 })]),
+      wallSet: new Set(),
+      players: state.players.map((p) => {
+        if (p.id === "p1")
+          return {
+            ...p,
+            position: { x: 0, y: 2 },
+            facing: "E" as const,
+            alive: true,
+            optionCards: [createOptionCard("jetBoots")],
+          };
+        return {
+          ...p,
+          position: { x: 4, y: 4 },
+          facing: "N" as const,
+          alive: true,
+        };
+      }),
+    };
+    const { state: next } = moveRobot(state, "p1", 2);
+    const p1 = next.players.find((p) => p.id === "p1")!;
+    expect(p1.alive).toBe(true);
+    expect(p1.position).toEqual({ x: 2, y: 2 });
+
+    // Landing on a hole still kills
+    state = {
+      ...state,
+      holeSet: new Set([cellKey({ x: 2, y: 2 })]),
+      players: state.players.map((p) =>
+        p.id === "p1"
+          ? {
+              ...p,
+              position: { x: 0, y: 2 },
+              facing: "E" as const,
+              optionCards: [createOptionCard("jetBoots")],
+            }
+          : p,
+      ),
+    };
+    const { state: landed } = moveRobot(state, "p1", 2);
+    expect(landed.players.find((p) => p.id === "p1")!.alive).toBe(false);
+  });
+
+  it("Armor Coating prevents damage and discards after 3", () => {
+    let state = twoPlayerGame();
+    const armor = createOptionCard("armorCoating");
+    expect(armor.charges).toBe(3);
+    state = {
+      ...state,
+      players: state.players.map((p) =>
+        p.id === "p1" ? { ...p, optionCards: [armor], damage: 0 } : p,
+      ),
+    };
+
+    let result = applyDamage(state, "p1", 2);
+    state = result.state;
+    expect(result.damageTaken).toBe(0);
+    expect(state.players.find((p) => p.id === "p1")!.damage).toBe(0);
+    expect(
+      state.players.find((p) => p.id === "p1")!.optionCards[0]?.charges,
+    ).toBe(1);
+
+    result = applyDamage(state, "p1", 2);
+    state = result.state;
+    expect(result.damageTaken).toBe(1);
+    expect(state.players.find((p) => p.id === "p1")!.damage).toBe(1);
+    expect(state.players.find((p) => p.id === "p1")!.optionCards.length).toBe(
+      0,
+    );
+    expect(result.events.some((e) => e.type === "optionDiscarded")).toBe(true);
+  });
+
+  it("Double-Barreled Laser deals 2 damage", () => {
+    let state = twoPlayerGame();
+    state = {
+      ...state,
+      wallSet: new Set(),
+      holeSet: new Set(),
+      players: state.players.map((p) => {
+        if (p.id === "p1")
+          return {
+            ...p,
+            position: { x: 0, y: 2 },
+            facing: "E" as const,
+            alive: true,
+            damage: 0,
+            optionCards: [createOptionCard("doubleBarreledLaser")],
+          };
+        return {
+          ...p,
+          position: { x: 3, y: 2 },
+          facing: "N" as const,
+          alive: true,
+          damage: 0,
+        };
+      }),
+    };
+    const { state: next } = resolveLasers(state);
+    expect(next.players.find((p) => p.id === "p2")!.damage).toBe(2);
+  });
+
+  it("Force Beam pauses for a push-or-damage choice", () => {
+    let state = twoPlayerGame();
+    state = {
+      ...state,
+      wallSet: new Set(),
+      holeSet: new Set(),
+      resolveStep: "lasers" as const,
+      laserQueue: null,
+      pendingLaserChoice: null,
+      players: state.players.map((p) => {
+        if (p.id === "p1")
+          return {
+            ...p,
+            position: { x: 0, y: 2 },
+            facing: "E" as const,
+            alive: true,
+            optionCards: [createOptionCard("forceBeam")],
+          };
+        return {
+          ...p,
+          position: { x: 2, y: 2 },
+          facing: "N" as const,
+          alive: true,
+          damage: 0,
+        };
+      }),
+    };
+
+    const paused = advanceLasers(state);
+    expect(paused.laserComplete).toBe(false);
+    expect(paused.state.pendingLaserChoice).toMatchObject({
+      sourceId: "p1",
+      targetId: "p2",
+      canPush: true,
+      canPull: false,
+    });
+    expect(paused.state.players.find((p) => p.id === "p2")!.damage).toBe(0);
+
+    const pushed = answerLaserChoice(paused.state, "p1", "push");
+    expect(pushed.state.pendingLaserChoice).toBeNull();
+    expect(pushed.laserComplete).toBe(true);
+    expect(pushed.state.players.find((p) => p.id === "p2")!.damage).toBe(0);
+    expect(pushed.state.players.find((p) => p.id === "p2")!.position).toEqual({
+      x: 3,
+      y: 2,
+    });
+    expect(pushed.events.some((e) => e.type === "laserPush")).toBe(true);
+  });
+
+  it("Tractor Beam can choose damage instead of pull", () => {
+    let state = twoPlayerGame();
+    state = {
+      ...state,
+      wallSet: new Set(),
+      holeSet: new Set(),
+      resolveStep: "lasers" as const,
+      laserQueue: null,
+      pendingLaserChoice: null,
+      players: state.players.map((p) => {
+        if (p.id === "p1")
+          return {
+            ...p,
+            position: { x: 0, y: 2 },
+            facing: "E" as const,
+            alive: true,
+            optionCards: [createOptionCard("tractorBeam")],
+          };
+        return {
+          ...p,
+          position: { x: 3, y: 2 },
+          facing: "N" as const,
+          alive: true,
+          damage: 0,
+        };
+      }),
+    };
+
+    const paused = advanceLasers(state);
+    expect(paused.state.pendingLaserChoice?.canPull).toBe(true);
+
+    const damaged = answerLaserChoice(paused.state, "p1", "damage");
+    expect(damaged.laserComplete).toBe(true);
+    expect(damaged.state.players.find((p) => p.id === "p2")!.damage).toBe(1);
+    expect(damaged.state.players.find((p) => p.id === "p2")!.position).toEqual({
+      x: 3,
+      y: 2,
+    });
+  });
+
+  it("awards an option when ending a round on a repair station", () => {
+    let state = twoPlayerGame();
+    const before = state.players.find((p) => p.id === "p1")!.optionCards.length;
+    state = {
+      ...state,
+      players: state.players.map((p) =>
+        p.id === "p1"
+          ? { ...p, position: { x: 2, y: 2 }, alive: true }
+          : { ...p, position: { x: 0, y: 0 }, alive: true },
+      ),
+    };
+    const { state: next, events } = awardRepairOptions(state);
+    expect(
+      next.players.find((p) => p.id === "p1")!.optionCards.length,
+    ).toBe(before + 1);
+    expect(events.some((e) => e.type === "optionGained" && e.playerId === "p1")).toBe(
+      true,
+    );
+    expect(
+      next.players.find((p) => p.id === "p2")!.optionCards.length,
+    ).toBe(state.players.find((p) => p.id === "p2")!.optionCards.length);
   });
 });

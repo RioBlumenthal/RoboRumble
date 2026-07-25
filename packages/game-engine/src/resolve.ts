@@ -1,9 +1,15 @@
-import type { Card, Direction, PhaseEvent } from "@robo-rumble/shared";
+import type { Card, Direction, LaserMode, PhaseEvent } from "@robo-rumble/shared";
 import { rotateLeft, rotateRight, uTurn } from "./board.js";
 import { isMovementCard, isRotateCard, moveSteps } from "./cards.js";
-import { resolveLasers, resolveRepair } from "./combat.js";
-import { moveRobot } from "./movement.js";
 import {
+  advanceLasers,
+  answerLaserChoice,
+  resolveRepair,
+} from "./combat.js";
+import { moveRobot } from "./movement.js";
+import { effectivePriority } from "./options.js";
+import {
+  awardRepairOptions,
   beginRound,
   checkWinner,
   type GameState,
@@ -12,10 +18,15 @@ import {
 
 /**
  * Advance one resolution micro-step. Call repeatedly until phase leaves "resolving"
- * or returns to programming / gameOver.
+ * or returns to programming / gameOver / waits on pendingLaserChoice.
  */
 export function advanceResolution(state: GameState): ResolveResult {
   if (state.phase !== "resolving" || !state.resolveStep) {
+    return { state, events: [] };
+  }
+
+  // Paused for Force/Tractor Beam decision
+  if (state.pendingLaserChoice) {
     return { state, events: [] };
   }
 
@@ -37,17 +48,19 @@ export function advanceResolution(state: GameState): ResolveResult {
   }
 }
 
-/** Run all steps for the current register until registerComplete / round / game over */
+/** Run steps until register boundary, game over, programming, or laser choice pause. */
 export function resolveFullRegister(state: GameState): ResolveResult {
   const events: PhaseEvent[] = [];
   let current = state;
   const guard = 50;
   for (let i = 0; i < guard; i++) {
     if (current.phase !== "resolving") break;
+    if (current.pendingLaserChoice) break;
     const before = current.resolveStep;
     const result = advanceResolution(current);
     current = result.state;
     events.push(...result.events);
+    if (current.pendingLaserChoice) break;
     if (
       result.events.some(
         (e) =>
@@ -63,7 +76,9 @@ export function resolveFullRegister(state: GameState): ResolveResult {
   return { state: current, events };
 }
 
-/** Resolve all 4 registers of the round (used by server after all programs in) */
+/**
+ * Resolve the round until complete, game over, or a Force/Tractor Beam choice is needed.
+ */
 export function resolveEntireRound(state: GameState): ResolveResult {
   const events: PhaseEvent[] = [];
   let current =
@@ -74,21 +89,71 @@ export function resolveEntireRound(state: GameState): ResolveResult {
           phase: "resolving" as const,
           resolveStep: "reveal" as const,
           registerIndex: 0,
+          laserQueue: null,
+          pendingLaserChoice: null,
         };
 
-  for (let reg = 0; reg < 4; reg++) {
-    if (current.phase === "gameOver") break;
-    if (current.phase !== "resolving") break;
-    current = {
-      ...current,
-      registerIndex: reg,
-      resolveStep: "reveal",
-      resolvedRegister: {},
-    };
-    const result = resolveFullRegister(current);
-    current = result.state;
-    events.push(...result.events);
-    if (current.phase === "gameOver") break;
+  // Resuming mid-register (e.g. after laser choice) — don't reset the register
+  const resuming =
+    current.pendingLaserChoice != null ||
+    current.laserQueue != null ||
+    (current.resolveStep !== "reveal" && current.resolveStep !== null);
+
+  if (!resuming) {
+    for (let reg = 0; reg < 4; reg++) {
+      if (current.phase === "gameOver") break;
+      if (current.phase !== "resolving") break;
+      if (current.pendingLaserChoice) break;
+
+      current = {
+        ...current,
+        registerIndex: reg,
+        resolveStep: "reveal",
+        resolvedRegister: {},
+        laserQueue: null,
+        pendingLaserChoice: null,
+      };
+      const result = resolveFullRegister(current);
+      current = result.state;
+      events.push(...result.events);
+      if (current.phase === "gameOver") break;
+      if (current.pendingLaserChoice) break;
+
+      if (current.phase === "resolving" && current.resolveStep === "done") {
+        const next = advanceResolution(current);
+        current = next.state;
+        events.push(...next.events);
+      }
+      if (current.pendingLaserChoice) break;
+      if (current.phase === "gameOver" || current.phase === "programming") break;
+    }
+    return { state: current, events };
+  }
+
+  // Continue from current step / laser queue
+  const result = resolveFullRegister(current);
+  current = result.state;
+  events.push(...result.events);
+  if (current.pendingLaserChoice || current.phase === "gameOver") {
+    return { state: current, events };
+  }
+
+  if (current.phase === "resolving" && current.resolveStep === "done") {
+    const next = advanceResolution(current);
+    current = next.state;
+    events.push(...next.events);
+  }
+
+  // Finish remaining registers if we advanced past the current one
+  while (
+    current.phase === "resolving" &&
+    !current.pendingLaserChoice &&
+    current.resolveStep === "reveal"
+  ) {
+    const more = resolveFullRegister(current);
+    current = more.state;
+    events.push(...more.events);
+    if (current.pendingLaserChoice || current.phase === "gameOver") break;
 
     if (current.phase === "resolving" && current.resolveStep === "done") {
       const next = advanceResolution(current);
@@ -96,8 +161,55 @@ export function resolveEntireRound(state: GameState): ResolveResult {
       events.push(...next.events);
     }
     if (current.phase === "gameOver" || current.phase === "programming") break;
+    if (current.pendingLaserChoice) break;
   }
+
   return { state: current, events };
+}
+
+/** Apply a Force/Tractor Beam choice and continue resolving. */
+export function resolveLaserChoice(
+  state: GameState,
+  playerId: string,
+  mode: LaserMode,
+): ResolveResult {
+  if (state.phase !== "resolving" || state.resolveStep !== "lasers") {
+    throw new Error("Not resolving lasers");
+  }
+
+  const answered = answerLaserChoice(state, playerId, mode);
+  const events: PhaseEvent[] = [...answered.events];
+  let current = answered.state;
+
+  // Another Force/Tractor shot is waiting — pause again
+  if (current.pendingLaserChoice) {
+    return { state: current, events };
+  }
+
+  if (answered.laserComplete) {
+    current = checkWinner(current);
+    if (current.phase === "gameOver") {
+      events.push({ type: "gameOver", winnerId: current.winnerId });
+      return {
+        state: {
+          ...current,
+          laserQueue: null,
+          pendingLaserChoice: null,
+        },
+        events,
+      };
+    }
+    current = {
+      ...current,
+      resolveStep: "repair",
+      laserQueue: null,
+      pendingLaserChoice: null,
+    };
+  }
+
+  const cont = resolveEntireRound(current);
+  events.push(...cont.events);
+  return { state: cont.state, events };
 }
 
 function doReveal(state: GameState): ResolveResult {
@@ -123,7 +235,13 @@ function doReveal(state: GameState): ResolveResult {
   }
 
   return {
-    state: { ...state, resolveStep: "moves", resolvedRegister },
+    state: {
+      ...state,
+      resolveStep: "moves",
+      resolvedRegister,
+      laserQueue: null,
+      pendingLaserChoice: null,
+    },
     events,
   };
 }
@@ -140,7 +258,11 @@ function doMoves(state: GameState): ResolveResult {
     })
     .map((p) => {
       const card = (state.resolvedRegister[p.id] ?? p.program[ri])!;
-      return { playerId: p.id, card, priority: card.priority };
+      return {
+        playerId: p.id,
+        card,
+        priority: effectivePriority(card.priority, p),
+      };
     })
     .sort((a, b) => b.priority - a.priority);
 
@@ -184,19 +306,38 @@ function doRotates(state: GameState): ResolveResult {
   });
 
   return {
-    state: { ...state, players, resolveStep: "lasers" },
+    state: {
+      ...state,
+      players,
+      resolveStep: "lasers",
+      laserQueue: null,
+      pendingLaserChoice: null,
+    },
     events,
   };
 }
 
 function doLasers(state: GameState): ResolveResult {
-  const { state: after, events } = resolveLasers(state);
+  const { state: after, events, laserComplete } = advanceLasers(state);
+  if (!laserComplete) {
+    // Waiting on Force/Tractor Beam choice
+    return { state: after, events };
+  }
+
   let next = checkWinner(after);
   if (next.phase === "gameOver") {
     events.push({ type: "gameOver", winnerId: next.winnerId });
     return { state: next, events };
   }
-  return { state: { ...next, resolveStep: "repair" }, events };
+  return {
+    state: {
+      ...next,
+      resolveStep: "repair",
+      laserQueue: null,
+      pendingLaserChoice: null,
+    },
+    events,
+  };
 }
 
 function doRepair(state: GameState): ResolveResult {
@@ -214,25 +355,35 @@ function doNextRegister(state: GameState): ResolveResult {
         registerIndex: state.registerIndex + 1,
         resolveStep: "reveal",
         resolvedRegister: {},
+        laserQueue: null,
+        pendingLaserChoice: null,
       },
       events,
     };
   }
 
   events.push({ type: "roundComplete", round: state.round });
+
+  // End of full round on a Repair Station → gain an Option Card
+  const awarded = awardRepairOptions(state);
+  let next: GameState = awarded.state;
+  events.push(...awarded.events);
+
   // Keep program cards so beginRound can lock trailing registers; it discards unlocked ones.
-  const players = state.players.map((p) => ({
+  const players = next.players.map((p) => ({
     ...p,
     programSubmitted: false,
     hand: [],
   }));
 
-  let next: GameState = {
-    ...state,
+  next = {
+    ...next,
     players,
     resolveStep: null,
     registerIndex: 0,
     resolvedRegister: {},
+    laserQueue: null,
+    pendingLaserChoice: null,
   };
 
   next = checkWinner(next);

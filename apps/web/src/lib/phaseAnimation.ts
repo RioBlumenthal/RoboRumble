@@ -37,6 +37,14 @@ export function eventDelayMs(e: PhaseEvent): number {
       return 850;
     case "laser":
       return 1200;
+    case "laserPush":
+    case "laserPull":
+      return MS_PER_SQUARE + 200;
+    case "armorAbsorb":
+      return 600;
+    case "optionGained":
+    case "optionDiscarded":
+      return 800;
     case "repair":
       return 750;
     case "death":
@@ -115,6 +123,45 @@ export function applyPhaseEvent(
         players: mapPlayer(state.players, event.targetId, (p) => ({
           ...p,
           damage: p.damage + event.damageTaken,
+        })),
+      };
+    case "laserPush":
+    case "laserPull":
+      return {
+        ...state,
+        phase: "resolving",
+        players: mapPlayer(state.players, event.targetId, (p) => ({
+          ...p,
+          position: event.to,
+        })),
+      };
+    case "armorAbsorb":
+      return {
+        ...state,
+        phase: "resolving",
+        players: mapPlayer(state.players, event.playerId, (p) => ({
+          ...p,
+          optionCards: p.optionCards.map((c) =>
+            c.uid === event.optionUid
+              ? { ...c, charges: event.chargesLeft }
+              : c,
+          ),
+        })),
+      };
+    case "optionGained":
+      return {
+        ...state,
+        players: mapPlayer(state.players, event.playerId, (p) => ({
+          ...p,
+          optionCards: [...p.optionCards, event.option],
+        })),
+      };
+    case "optionDiscarded":
+      return {
+        ...state,
+        players: mapPlayer(state.players, event.playerId, (p) => ({
+          ...p,
+          optionCards: p.optionCards.filter((c) => c.uid !== event.option.uid),
         })),
       };
     case "repair":

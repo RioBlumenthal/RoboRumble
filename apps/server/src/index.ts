@@ -8,6 +8,7 @@ import {
   SERVER_EVENTS,
   type ChooseFacingPayload,
   type ReconnectPayload,
+  type ResolveLaserChoicePayload,
   type RoomCreatePayload,
   type RoomJoinPayload,
   type SubmitProgramPayload,
@@ -202,6 +203,31 @@ io.on("connection", (socket) => {
         emitRoom(found.room.state.roomCode);
       } catch (e) {
         const message = e instanceof Error ? e.message : "Submit failed";
+        if (typeof ack === "function") ack({ ok: false, error: message });
+        socket.emit(SERVER_EVENTS.ERROR, { message });
+      }
+    },
+  );
+
+  socket.on(
+    CLIENT_EVENTS.GAME_RESOLVE_LASER_CHOICE,
+    (payload: ResolveLaserChoicePayload, ack?) => {
+      try {
+        const found = rooms.findBySocket(socket.id);
+        if (!found) throw new Error("Not in a room");
+        const payloadEvents = rooms.resolveLaserChoice(
+          found.room,
+          found.playerId,
+          payload.mode,
+        );
+        if (typeof ack === "function") ack({ ok: true });
+        io.to(found.room.state.roomCode).emit(
+          SERVER_EVENTS.PHASE_EVENTS,
+          payloadEvents,
+        );
+        emitRoom(found.room.state.roomCode);
+      } catch (e) {
+        const message = e instanceof Error ? e.message : "Laser choice failed";
         if (typeof ack === "function") ack({ ok: false, error: message });
         socket.emit(SERVER_EVENTS.ERROR, { message });
       }

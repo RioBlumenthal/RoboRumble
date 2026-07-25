@@ -58,6 +58,7 @@ function stepOnceInternal(
   state: GameState,
   moverId: string,
   dir: Direction,
+  opts?: { flyOverHole?: boolean },
 ): { state: GameState; outcome: StepOutcome } {
   const mover = state.players.find((p) => p.id === moverId);
   if (!mover || !mover.alive || !mover.position) {
@@ -81,7 +82,7 @@ function stepOnceInternal(
     };
   }
 
-  if (isHole(state, to)) {
+  if (isHole(state, to) && !opts?.flyOverHole) {
     let next = {
       ...state,
       players: state.players.map((p) =>
@@ -106,6 +107,8 @@ function stepOnceInternal(
     return { state: next, outcome: { kind: "moved", from, to, pushes: [] } };
   }
 
+  // Cannot push a robot while flying over a hole square they occupy (impossible)
+  // or stand on a hole with an occupant — normal push rules.
   const pushResult = pushChain(state, occupant.id, dir);
   if (!pushResult.pushed) {
     return { state: pushResult.state, outcome: { kind: "blocked", position: from } };
@@ -116,7 +119,7 @@ function stepOnceInternal(
     return { state: next, outcome: { kind: "blocked", position: from } };
   }
 
-  if (isHole(next, to)) {
+  if (isHole(next, to) && !opts?.flyOverHole) {
     next = {
       ...next,
       players: next.players.map((p) =>
@@ -255,7 +258,41 @@ function pushChain(
 }
 
 /**
+ * Push a robot one square in a direction (Force/Tractor Beam).
+ * Returns moved=false if blocked by a wall or failed push chain.
+ */
+export function pushInDirection(
+  state: GameState,
+  targetId: string,
+  dir: Direction,
+): {
+  state: GameState;
+  moved: boolean;
+  to: Position | null;
+} {
+  const target = state.players.find((p) => p.id === targetId);
+  if (!target?.alive || !target.position) {
+    return { state, moved: false, to: null };
+  }
+
+  const result = pushChain(state, targetId, dir);
+  if (!result.pushed) {
+    return { state: result.state, moved: false, to: null };
+  }
+
+  const after = result.state.players.find((p) => p.id === targetId);
+  const pushEv = result.pushEvents.find((e) => e.playerId === targetId);
+  return {
+    state: result.state,
+    moved: true,
+    to: after?.position ?? pushEv?.to ?? null,
+  };
+}
+
+/**
  * Execute a multi-square move as one coalesced animation event.
+ * With Jet Boots + Move 2/3, intermediate hole squares are flown over
+ * (no fall); landing on a hole still kills.
  */
 export function moveRobot(
   state: GameState,
@@ -273,6 +310,8 @@ export function moveRobot(
   const dir: Direction =
     steps < 0 ? opposite(player.facing) : player.facing;
   const count = Math.abs(steps);
+  const jetBoots =
+    player.optionCards.some((c) => c.id === "jetBoots") && count >= 2;
 
   const pushes: { playerId: string; from: Position; to: Position }[] = [];
   let distance = 0;
@@ -282,7 +321,11 @@ export function moveRobot(
   for (let i = 0; i < count; i++) {
     const p = current.players.find((x) => x.id === playerId);
     if (!p?.alive) break;
-    const { state: next, outcome } = stepOnceInternal(current, playerId, dir);
+    const isLastStep = i === count - 1;
+    const flyOverHole = jetBoots && !isLastStep;
+    const { state: next, outcome } = stepOnceInternal(current, playerId, dir, {
+      flyOverHole,
+    });
     current = next;
 
     if (outcome.kind === "blocked") {

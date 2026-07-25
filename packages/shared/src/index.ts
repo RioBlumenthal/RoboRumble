@@ -11,7 +11,67 @@ export type CardType =
   | "turnRight"
   | "uTurn";
 
-export type OptionCardId = "stub"; // effects TBD
+export type OptionCardId =
+  | "fasterProcessor"
+  | "jetBoots"
+  | "armorCoating"
+  | "doubleBarreledLaser"
+  | "forceBeam"
+  | "tractorBeam";
+
+/** Choice when Force/Tractor Beam can replace laser damage. */
+export type LaserMode = "damage" | "push" | "pull";
+
+export interface OptionCard {
+  /** Unique instance id (deck / discard tracking) */
+  uid: string;
+  id: OptionCardId;
+  /** Remaining prevented hits for Armor Coating */
+  charges?: number;
+}
+
+export const OPTION_CARD_META: Record<
+  OptionCardId,
+  { name: string; description: string }
+> = {
+  fasterProcessor: {
+    name: "Faster Processor",
+    description: "Your priority for all cards is increased by 200.",
+  },
+  jetBoots: {
+    name: "Jet Boots",
+    description:
+      "Jump over holes when passing them with Move 2 or Move 3. You still fall if you land in a hole or are pushed into one.",
+  },
+  armorCoating: {
+    name: "Armor Coating",
+    description:
+      "The next 3 damage you take are prevented. Discard when the 3rd is prevented.",
+  },
+  doubleBarreledLaser: {
+    name: "Double-Barreled Laser",
+    description: "Your laser shoots 2 beams instead of 1, dealing double damage.",
+  },
+  forceBeam: {
+    name: "Force Beam",
+    description:
+      "If your laser would hit another robot, you may instead push them 1 space away from you.",
+  },
+  tractorBeam: {
+    name: "Tractor Beam",
+    description:
+      "If your laser would hit another robot, you may instead pull them 1 space toward you.",
+  },
+};
+
+/** Mid-resolution prompt for Force/Tractor Beam. */
+export interface PendingLaserChoice {
+  sourceId: string;
+  targetId: string;
+  beams: number;
+  canPush: boolean;
+  canPull: boolean;
+}
 
 export interface Card {
   id: string;
@@ -62,7 +122,7 @@ export interface PublicPlayer {
   facing: Direction | null;
   damage: number;
   alive: boolean;
-  optionCards: OptionCardId[];
+  optionCards: OptionCard[];
   /** Revealed registers only (null slots still hidden) */
   revealedProgram: (Card | null)[];
   programSubmitted: boolean;
@@ -83,6 +143,8 @@ export interface PublicGameState {
   hostId: string;
   winnerId: string | null;
   round: number;
+  /** Set while waiting for a Force/Tractor Beam decision. */
+  pendingLaserChoice: PendingLaserChoice | null;
 }
 
 export interface PrivateGameState {
@@ -113,6 +175,29 @@ export type PhaseEvent =
     }
   | { type: "rotate"; playerId: string; facing: Direction }
   | { type: "laser"; targetId: string; sourceIds: string[]; damageTaken: number }
+  | {
+      type: "laserPush";
+      sourceId: string;
+      targetId: string;
+      from: Position;
+      to: Position;
+    }
+  | {
+      type: "laserPull";
+      sourceId: string;
+      targetId: string;
+      from: Position;
+      to: Position;
+    }
+  | {
+      type: "armorAbsorb";
+      playerId: string;
+      optionUid: string;
+      prevented: number;
+      chargesLeft: number;
+    }
+  | { type: "optionGained"; playerId: string; option: OptionCard }
+  | { type: "optionDiscarded"; playerId: string; option: OptionCard }
   | { type: "repair"; playerId: string; damageAfter: number }
   | { type: "death"; playerId: string; reason: "hole" | "edge" | "pushed" }
   | { type: "blocked"; playerId: string; position: Position }
@@ -136,6 +221,7 @@ export const CLIENT_EVENTS = {
   ROOM_RESHUFFLE: "room:reshuffle",
   GAME_CHOOSE_FACING: "game:chooseFacing",
   GAME_SUBMIT_PROGRAM: "game:submitProgram",
+  GAME_RESOLVE_LASER_CHOICE: "game:resolveLaserChoice",
   GAME_RECONNECT: "game:reconnect",
 } as const;
 
@@ -143,6 +229,8 @@ export const CLIENT_EVENTS = {
 export interface PhaseEventsPayload {
   events: PhaseEvent[];
   startState: PublicGameState;
+  /** True when continuing after a mid-resolve pause (e.g. laser choice). */
+  resume?: boolean;
 }
 
 export interface RoomCreatePayload {
@@ -163,6 +251,10 @@ export interface ChooseFacingPayload {
 export interface SubmitProgramPayload {
   /** Card ids from hand, length 4 */
   cardIds: string[];
+}
+
+export interface ResolveLaserChoicePayload {
+  mode: LaserMode;
 }
 
 export interface ReconnectPayload {
