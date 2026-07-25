@@ -15,6 +15,7 @@ import {
   CLIENT_EVENTS,
   SERVER_EVENTS,
   type Direction,
+  type LaserMode,
   type PhaseEvent,
   type PhaseEventsPayload,
   type PrivateGameState,
@@ -53,6 +54,7 @@ interface GameSocketValue {
   reshuffleBoard: () => void;
   chooseFacing: (facing: Direction) => void;
   submitProgram: (cardIds: string[]) => void;
+  resolveLaserChoice: (mode: LaserMode) => void;
   clearPhaseEvents: () => void;
 }
 
@@ -111,22 +113,29 @@ export function GameSocketProvider({ children }: { children: ReactNode }) {
       cancelAnimRef.current = false;
       animatingRef.current = true;
       setAnimating(true);
-      setPhaseEvents(payload.events);
-      setPlayedEvents([]);
+      setPhaseEvents((prev) =>
+        payload.resume ? [...prev, ...payload.events] : payload.events,
+      );
+      if (!payload.resume) setPlayedEvents([]);
 
-      // Start with empty revealed programs so cards appear one register at a time
-      const blankStart: PublicGameState = {
-        ...payload.startState,
-        phase: "resolving",
-        registerIndex: 0,
-        players: payload.startState.players.map((p) => ({
-          ...p,
-          revealedProgram: [null, null, null, null],
-        })),
-      };
-      setPublicState(blankStart);
+      let display: PublicGameState;
+      if (payload.resume) {
+        display = payload.startState;
+        setPublicState(display);
+      } else {
+        // Start with empty revealed programs so cards appear one register at a time
+        display = {
+          ...payload.startState,
+          phase: "resolving",
+          registerIndex: 0,
+          players: payload.startState.players.map((p) => ({
+            ...p,
+            revealedProgram: [null, null, null, null],
+          })),
+        };
+        setPublicState(display);
+      }
 
-      let display = blankStart;
       for (const event of payload.events) {
         if (cancelAnimRef.current) break;
         setActiveEvent(event);
@@ -311,6 +320,16 @@ export function GameSocketProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
+  const resolveLaserChoice = useCallback((mode: LaserMode) => {
+    socketRef.current?.emit(
+      CLIENT_EVENTS.GAME_RESOLVE_LASER_CHOICE,
+      { mode },
+      (res: { ok: boolean; error?: string }) => {
+        if (!res?.ok) setError(res?.error ?? "Laser choice failed");
+      },
+    );
+  }, []);
+
   const clearPhaseEvents = useCallback(() => {
     setPhaseEvents([]);
     setPlayedEvents([]);
@@ -339,6 +358,7 @@ export function GameSocketProvider({ children }: { children: ReactNode }) {
     reshuffleBoard,
     chooseFacing,
     submitProgram,
+    resolveLaserChoice,
     clearPhaseEvents,
   };
 

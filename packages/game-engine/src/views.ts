@@ -58,6 +58,7 @@ export function toPublicState(state: GameState): PublicGameState {
     hostId: state.hostId,
     winnerId: state.winnerId,
     round: state.round,
+    pendingLaserChoice: state.pendingLaserChoice,
   };
 }
 

@@ -6,6 +6,8 @@ import type { Direction } from "@robo-rumble/shared";
 import { BoardView } from "@/components/BoardView";
 import { HandProgrammer } from "@/components/HandProgrammer";
 import { Hud } from "@/components/Hud";
+import { LaserChoicePrompt } from "@/components/LaserChoicePrompt";
+import { OptionCardsPanel } from "@/components/OptionCardsPanel";
 import { RevealedPrograms } from "@/components/RevealedPrograms";
 import { useGameSocket } from "@/lib/useGameSocket";
 
@@ -39,6 +41,7 @@ export default function RoomPage() {
     reshuffleBoard,
     chooseFacing,
     submitProgram,
+    resolveLaserChoice,
   } = useGameSocket();
 
   const [localFacing, setLocalFacing] = useState<Direction | null>(null);
@@ -193,6 +196,15 @@ export default function RoomPage() {
                 unlockedRegisters={privateState.unlockedRegisters}
                 round={publicState.round}
                 onSubmit={submitProgram}
+              />
+            )}
+            <OptionCardsPanel me={me} />
+            {!animating && publicState.pendingLaserChoice && (
+              <LaserChoicePrompt
+                choice={publicState.pendingLaserChoice}
+                players={publicState.players}
+                meId={session?.playerId ?? null}
+                onChoose={resolveLaserChoice}
               />
             )}
             {!animating &&

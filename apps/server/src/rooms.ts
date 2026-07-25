@@ -5,6 +5,7 @@ import {
   createLobbyState,
   reshuffleBoard,
   resolveEntireRound,
+  resolveLaserChoice,
   startGame,
   submitProgram,
   toPrivateState,
@@ -13,6 +14,7 @@ import {
 } from "@robo-rumble/game-engine";
 import type {
   Direction,
+  LaserMode,
   PhaseEvent,
   PhaseEventsPayload,
   PrivateGameState,
@@ -142,7 +144,7 @@ export class RoomManager {
     const startState = toPublicState(room.state);
     const { state, events } = resolveEntireRound(room.state);
     room.state = state;
-    return { events, startState };
+    return { events, startState, resume: false };
   }
 
   submitProgram(
@@ -156,7 +158,18 @@ export class RoomManager {
     const startState = toPublicState(room.state);
     const { state, events } = resolveEntireRound(room.state);
     room.state = state;
-    return { events, startState };
+    return { events, startState, resume: false };
+  }
+
+  resolveLaserChoice(
+    room: Room,
+    playerId: string,
+    mode: LaserMode,
+  ): PhaseEventsPayload {
+    const startState = toPublicState(room.state);
+    const { state, events } = resolveLaserChoice(room.state, playerId, mode);
+    room.state = state;
+    return { events, startState, resume: true };
   }
 
   reconnect(

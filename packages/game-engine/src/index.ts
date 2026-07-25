@@ -36,20 +36,39 @@ export {
   chooseFacing,
   beginRound,
   submitProgram,
+  awardRepairOptions,
   checkWinner,
   buildSets,
   getRng,
   unlockedRegisterCount,
   type GameState,
   type EnginePlayer,
+  type LaserShot,
   type ResolveResult,
 } from "./state.js";
 
-export { stepOnce, moveRobot } from "./movement.js";
-export { resolveLasers, resolveRepair } from "./combat.js";
+export { stepOnce, moveRobot, pushInDirection } from "./movement.js";
+export {
+  resolveLasers,
+  resolveRepair,
+  applyDamage,
+  advanceLasers,
+  answerLaserChoice,
+} from "./combat.js";
 export {
   advanceResolution,
   resolveFullRegister,
   resolveEntireRound,
+  resolveLaserChoice,
 } from "./resolve.js";
 export { toPublicState, toPrivateState, facingTargets } from "./views.js";
+export {
+  createOptionDeck,
+  createOptionCard,
+  drawOption,
+  hasOption,
+  optionCount,
+  effectivePriority,
+  laserBeamCount,
+  resetOptionSeq,
+} from "./options.js";
