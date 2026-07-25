@@ -16,15 +16,20 @@ import { RoomManager } from "./rooms.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
 
+/** Strip trailing slash so `https://app.vercel.app/` matches browser Origin. */
+function normalizeOrigin(origin: string): string {
+  return origin.replace(/\/+$/, "");
+}
+
 /** Comma-separated allowlist, or reflect any localhost origin in dev. */
 const EXTRA_ORIGINS = (process.env.CLIENT_ORIGIN ?? "")
   .split(",")
-  .map((s) => s.trim())
+  .map((s) => normalizeOrigin(s.trim()))
   .filter(Boolean);
 
 function isAllowedOrigin(origin: string | undefined): boolean {
   if (!origin) return true;
-  if (EXTRA_ORIGINS.includes(origin)) return true;
+  if (EXTRA_ORIGINS.includes(normalizeOrigin(origin))) return true;
   // Next may fall back to 3002+ when 3000 is taken
   try {
     const url = new URL(origin);
